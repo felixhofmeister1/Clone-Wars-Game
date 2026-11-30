@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="theme-color" content="#0d1117">
-  <title>Condor A330neo Flight Simulator</title>
+  <title>A330neo Flight Simulator</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=B612+Mono:wght@400;700&family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
@@ -101,8 +101,8 @@
       <header class="brand">
         <div class="brand-stripes"></div>
         <div class="brand-text">
-          <div class="brand-logo">condor</div>
-          <div class="brand-sub">A330-900neo &middot; Flight Simulator</div>
+          <div class="brand-logo">A330neo</div>
+          <div class="brand-sub">Flight Simulator &middot; fan-made</div>
         </div>
       </header>
       <div class="planner-body">
@@ -152,7 +152,7 @@
               <label>Scenery<select id="sel-imagery">
                 <option value="esri">Satellite (Esri)</option>
                 <option value="eox">Satellite (Sentinel-2)</option>
-                <option value="none">Offline (procedural)</option>
+                <option value="none">Built-in (offline)</option>
               </select></label>
               <label>Graphics<select id="sel-quality">
                 <option value="auto">Auto</option><option value="high">High</option><option value="low">Low (phones)</option>
@@ -180,6 +180,7 @@
           <div class="summary" id="summary"></div>
           <button id="btn-fly" class="fly">FLY <span id="fly-route">FRA → JNB</span></button>
           <div class="hint" id="menu-hint">Keyboard · mouse · gamepad / joystick · touch</div>
+          <p class="disclaimer">Unofficial fan project, not affiliated with or endorsed by Condor Flugdienst GmbH or Airbus. Liveries are fan recreations. Not for real-world navigation.</p>
         </section>
       </div>
     </div>
@@ -236,7 +237,7 @@
     </div>
   </div>
 
-  <div id="boot" class="screen"><div class="spinner"></div><p>Loading the Condor A330neo…</p></div>
+  <div id="boot" class="screen"><div class="spinner"></div><p>Loading the A330neo…</p></div>
 
   <!-- three.js (classic build, works from file:// and any static server) -->
   <script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
@@ -246,6 +247,7 @@
   <script src="js/sim/flightplan.js"></script>
   <script src="js/sim/autoflight.js"></script>
   <script src="js/world/frame.js"></script>
+  <script src="js/world/embedded.js"></script>
   <script src="js/world/terrain.js"></script>
   <script src="js/world/sky.js"></script>
   <script src="js/world/airports3d.js"></script>

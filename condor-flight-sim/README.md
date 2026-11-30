@@ -17,9 +17,22 @@ cd condor-flight-sim
 python3 -m http.server 8000     # then open http://localhost:8000
 ```
 
-You need an internet connection: three.js, the fonts, the satellite imagery and the elevation
-data load from public CDNs. If a scenery server can't be reached, the sim falls back
-automatically, first to Sentinel-2 imagery, then to procedural scenery.
+Satellite scenery needs an internet connection: three.js, the fonts, the imagery and the
+elevation data load from public CDNs. If a scenery server can't be reached, the sim falls back
+automatically, first to Sentinel-2 imagery, then to the **built-in scenery**: a global elevation
+grid, finer elevation around every airport and NASA Blue Marble colours, all shipped in
+`js/data/` (about 6 MB, loaded only when needed). You can also pick it under
+*Settings → Scenery → Built-in (offline)*.
+
+### Self-contained page
+
+`tools/build-artifact.js` builds a version that never contacts a tile server (only three.js
+and the fonts come from CDNs), for hosts with a strict content security policy:
+
+```bash
+node tools/build-artifact.js /tmp/a330-page    # writes index.html (no <head>/<body> skeleton)
+                                               # and files.json (published path -> source)
+```
 
 ## What's inside
 
@@ -133,6 +146,7 @@ js/sim/flightplan.js    routes, runway/ILS geometry, descent profile, fuel plann
 js/sim/autoflight.js    FMGC: FCU, AP/FD/A/THR modes, managed speeds, FWC callouts
 js/world/frame.js       floating-origin render frame (ECEF -> local, double precision)
 js/world/terrain.js     streamed imagery + elevation quadtree on the sphere
+js/world/embedded.js    built-in world: decodes js/data/world-dem.js and world-imagery.js
 js/world/sky.js         sun position, sky dome, stars, lighting
 js/world/airports3d.js  runways, markings, lights, PAPI
 js/aircraft/liveries.js Condor stripe liveries (canvas textures)
@@ -144,6 +158,8 @@ js/audio.js             synthesised engine/aero sounds, alerts and callouts
 js/ui.js                flight planner, route map, reports
 js/main.js              app: loop, views, commands, events
 tools/build-airports.js regenerates js/data/airports.js from OurAirports
+tools/build-world-dem.js regenerates the built-in world data (js/data/world-*.js)
+tools/build-artifact.js builds the self-contained page
 tests/                  headless Node tests (take-off, handling, complete flights)
 ```
 
@@ -161,6 +177,8 @@ node tests/t_flight.js EDDF 07C KJFK 31R 37000 manual   # hand-flown landing at 
 - Airports and runways: [OurAirports](https://ourairports.com/data/) (public domain).
 - Elevation: [Terrain Tiles on AWS](https://registry.opendata.aws/terrain-tiles/) (Mapzen; SRTM,
   GMTED, ETOPO1 and other sources).
+- Built-in scenery colours: NASA Blue Marble (public domain), via the
+  [three-globe](https://github.com/vasturiano/three-globe) package's example image.
 - Imagery: Esri World Imagery (© Esri, Maxar, Earthstar Geographics and the GIS User Community).
   Fallback: [Sentinel-2 cloudless 2016](https://s2maps.eu) by EOX IT Services GmbH (CC BY 4.0,
   contains modified Copernicus Sentinel data 2016).

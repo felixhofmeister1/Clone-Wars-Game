@@ -235,6 +235,13 @@
 
     /* --------------------------------------------------- relief world map */
     loadWorldMap() {
+      const builtIn = () => {
+        if (this.builtInMap || !window.EmbeddedWorld) return;
+        this.builtInMap = true;
+        EmbeddedWorld.load().then((w) => { if (w) { this.worldMap = w.mercatorMap(1024); this.update(); } });
+      };
+      if (window.SIM_OFFLINE) { builtIn(); return; }
+      let failed = 0;
       const Z = 2, N = 1 << Z, S = 256;
       const c = document.createElement('canvas'); c.width = N * S; c.height = N * S;
       const g = c.getContext('2d');
@@ -263,7 +270,7 @@
           g.drawImage(t, x * S, y * S);
           if (--left === 0 || left % 4 === 0) { this.worldMap = c; this.update(); }
         };
-        img.onerror = () => { if (--left === 0) this.worldMap = this.worldMap || null; };
+        img.onerror = () => { --left; if (++failed === N * N) builtIn(); };
         img.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${Z}/${x}/${y}.png`;
       }
       this.worldMap = c;

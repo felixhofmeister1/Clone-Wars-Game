@@ -34,6 +34,7 @@ button { font-family: inherit; cursor: pointer; }
 .brand-stripes { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, var(--liv) 0 14px, var(--paper) 14px 28px); opacity: 0.95; transition: background 0.3s; }
 .brand-text { position: relative; background: var(--paper); padding: 6px 18px 8px; border-radius: 12px; }
 .brand-logo { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 44px; line-height: 1; letter-spacing: -0.5px; color: #141414; }
+.disclaimer { margin: 10px 2px 0; font-size: 11px; line-height: 1.4; color: var(--muted); opacity: 0.85; }
 .brand-sub { font-family: 'Barlow Condensed', sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
 .planner-body { display: grid; grid-template-columns: 1.05fr 1fr; gap: 26px; padding: 18px 28px 26px; }
 .col h3 { font-family: 'Barlow Condensed', sans-serif; font-weight: 700; text-transform: uppercase; letter-spacing: 1.2px; font-size: 14px; color: var(--muted); margin: 16px 0 8px; border-bottom: 1px solid var(--line); padding-bottom: 5px; }

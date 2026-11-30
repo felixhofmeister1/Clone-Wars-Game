@@ -14,6 +14,9 @@
   const BY = new Map(AIRPORTS.map((a) => [a.icao, a]));
   const params = new URLSearchParams(location.search);
   const MAXDT = +(params.get('maxdt') || 0.1); // frame-time cap (raised only by automated tests)
+  // Self-contained build (tools/build-artifact.js): no tile servers, built-in world only.
+  const OFFLINE = !!window.SIM_OFFLINE;
+  const IMAGERY = OFFLINE ? 'none' : params.get('imagery') || 'esri';
 
   /* ================================================================ renderer */
   const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -58,8 +61,8 @@
     scene.environment = envTarget.texture;
   }
 
-  let terrain = new Terrain(renderer, { imagery: params.get('imagery') || 'esri', lowQuality: lowQ });
-  terrain.requested = params.get('imagery') || 'esri';
+  let terrain = new Terrain(renderer, { imagery: IMAGERY, lowQuality: lowQ });
+  terrain.requested = IMAGERY;
   terrain.setAirports(AIRPORTS);
   scene.add(terrain.group);
   const airports3d = new Airports3D(renderer);
@@ -141,6 +144,13 @@
   }
 
   function startFlight(cfg) {
+    if (OFFLINE) cfg.imagery = 'none';
+    // The built-in world must be decoded before the aircraft is placed on it.
+    if (cfg.imagery === 'none' && window.EmbeddedWorld && !terrain.embedded && !cfg.worldReady) {
+      $('menu-hint').textContent = 'Preparing the built-in scenery…';
+      EmbeddedWorld.load({ lowQuality: lowQ }).then(() => startFlight(Object.assign(cfg, { worldReady: true })));
+      return;
+    }
     sim.cfg = cfg;
     const dep = BY.get(cfg.dep), arr = BY.get(cfg.arr);
     plan = FlightPlan.build({ dep, depRwy: cfg.depRwy, arr, arrRwy: cfg.arrRwy, cruiseFt: cfg.cruiseFt });
@@ -240,9 +250,9 @@
     const touchUI = cfg.controls === 'touch' || (cfg.controls === 'auto' && isTouch);
     $('touch').classList.toggle('hidden', !touchUI);
     $('tb-from').textContent = dep.iata; $('tb-to').textContent = arr.iata;
-    $('credits').textContent = `${terrain.credit} · Elevation: AWS Terrain Tiles · Airports: OurAirports`;
+    $('credits').textContent = terrain.offline ? `${terrain.credit} · Airports: OurAirports` : `${terrain.credit} · Elevation: AWS Terrain Tiles · Airports: OurAirports`;
     setPanel(false);
-    try { localStorage.setItem('condor-sim-cfg', JSON.stringify(Object.assign({}, cfg, { weather: undefined, fuelPlan: undefined }))); } catch (e) { /* private mode */ }
+    try { localStorage.setItem('condor-sim-cfg', JSON.stringify(Object.assign({}, cfg, { weather: undefined, fuelPlan: undefined, worldReady: undefined }))); } catch (e) { /* private mode */ }
     toast(`${dep.city} → ${arr.city} · ${plan.arrRwy.ils.ident} ${plan.arrRwy.ils.freq.toFixed(2)} · FL${Math.round(cfg.cruiseFt / 100)}`);
   }
 
@@ -472,7 +482,7 @@
     if (found.ap !== plan.arr) notes.push(found.ap === plan.dep ? 'You returned to the departure airport.' : `Diverted to ${city}.`);
     stats.unshift(['Runway', `${found.ap.iata} ${rw.id}`]);
     ui.showReport({ title: `Welcome to ${city}`, grade, stats, note: `Score ${score}/100. ${notes.join(' ')}` });
-    if (sim.cfg.voice) setTimeout(() => audio.say(`Ladies and gentlemen, welcome to ${city}. On behalf of Condor and the entire crew, thank you for flying with us.`, { pitch: 1, rate: 1.0 }), 1200);
+    if (sim.cfg.voice) setTimeout(() => audio.say(`Ladies and gentlemen, welcome to ${city}. On behalf of the entire crew, thank you for flying with us.`, { pitch: 1, rate: 1.0 }), 1200);
   }
 
   /* ================================================================ skip ahead */
@@ -545,7 +555,7 @@
       } else fm.fcuAction(`${knob}${act === 'pull' ? 'Pull' : 'Push'}`);
       return;
     }
-    if (id === 'exped') { toast('EXPED is not used by Condor SOPs'); return; }
+    if (id === 'exped') { toast('EXPED is not used in this simulator'); return; }
     fm.fcuAction(id);
   }
 
@@ -991,6 +1001,7 @@
     terrain.setLighting(sky.terrainTint);
     frame.placeEcef(earth, [0, 0, 0], null);
     earthMat.color.setRGB(0.25, 0.28, 0.25).multiply(sky.terrainTint); // neutral land/sea tone under the haze
+    terrain.buildBudget = sim.mode === 'menu' ? 24 : lowQ ? 5 : 8;   // ms of scenery building per frame
     terrain.update(camE, frame);
     // Fog/haze: denser near the ground, thin at cruise altitude
     const altM = Math.max(0, Geo.ecefToLla(camE).h);
@@ -1052,6 +1063,12 @@
   try { saved = JSON.parse(localStorage.getItem('condor-sim-cfg') || 'null'); } catch (e) { saved = null; }
   if (params.get('dep')) saved = Object.assign(saved || {}, { dep: params.get('dep'), arr: params.get('arr') || 'FAOR' });
   ui.initPlanner(saved);
+  if (OFFLINE) {
+    // Satellite imagery needs the tile servers, which a self-contained page cannot reach.
+    const sel = $('sel-imagery');
+    sel.value = 'none';
+    for (const o of sel.options) o.disabled = o.value !== 'none';
+  }
   terrain.onStatus((m) => { const h = $('menu-hint'); if (h) h.textContent = m; });
   model.setLivery(ui.livery);
   menuAircraft();
@@ -1060,14 +1077,15 @@
 
   // Test hooks (used by the automated screenshots): ?autostart=1&start=final&view=chase
   if (params.get('autostart')) {
-    setTimeout(() => {
+    const go = () => {
       const cfg = ui.config();
       if (params.get('start')) cfg.start = params.get('start');
       if (params.get('time')) cfg.time = params.get('time');
       startFlight(cfg);
       if (params.get('view')) setView(params.get('view'));
       if (params.get('panel')) setPanel(params.get('panel') === '1');
-    }, +(params.get('delay') || 300));
+    };
+    setTimeout(() => (OFFLINE && window.EmbeddedWorld ? EmbeddedWorld.load().then(go) : go()), +(params.get('delay') || 300));
   }
   window.__sim = { get ac() { return ac; }, get fm() { return fm; }, get plan() { return plan; }, sim, view, setView, command, terrain, startFlight, ui, skipToTod };
 })();

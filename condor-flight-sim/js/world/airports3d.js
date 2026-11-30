@@ -342,7 +342,7 @@
      * @param camPos         camera position in render coordinates (THREE.Vector3)
      */
     update(dt, camLat, camLon, frame, camPos, camera, renderer, night, tint) {
-      this.t += dt;
+      this.t = isFinite(dt) && dt > 0 ? this.t + dt : this.t;
       this.tint.copy(tint);
       this.lightUniforms.night.value = night;
       const h = renderer.getSize(new THREE.Vector2()).y * renderer.getPixelRatio();
@@ -369,7 +369,7 @@
         const pos = rec.dg.attributes.position;
         for (const r of rec.rabbits) {
           const ph = (this.t * 2) % 1;
-          const i = Math.floor(ph * r.pts.length);
+          const i = Math.min(r.pts.length - 1, Math.max(0, Math.floor(ph * r.pts.length)));
           const on = night > 0.3 || true;
           pos.setXYZ(r.k, ...r.pts[i]);
           col.setXYZ(r.k, ...(on ? [1.4, 1.4, 1.5] : [0, 0, 0]));

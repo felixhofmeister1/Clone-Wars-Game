@@ -7,6 +7,9 @@
  *  • A quadtree picks the level of detail from the camera distance; tiles are
  *    culled against the horizon and the view frustum; parents are drawn until
  *    all visible children are ready; skirts hide cracks between levels.
+ *  • Offline ("none"): the built-in world from embedded.js — a global
+ *    elevation grid, fine patches around every airport and NASA Blue Marble
+ *    colours, with hill shading and detail noise drawn into each tile.
  *  • Airports are flattened to their surveyed runway profiles so the aircraft
  *    sits exactly on the runways drawn by airports3d.js.
  *  • heightAt() gives the physics the same ground the renderer draws.
@@ -23,7 +26,7 @@
       credit: 'Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community' },
     eox: { name: 'Sentinel-2 cloudless (EOX)', maxZ: 14, url: (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/${z}/${y}/${x}.jpg`,
       credit: 'Sentinel-2 cloudless 2016 by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016)' },
-    none: { name: 'Procedural', maxZ: 15, url: null, credit: '' },
+    none: { name: 'Built-in scenery', maxZ: 15, url: null, credit: 'Built-in scenery: NASA Blue Marble, AWS Terrain Tiles' },
   };
   const DEM_URL = (z, x, y) => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
   const DEM_MAX_Z = 12;
@@ -89,6 +92,7 @@
       this.provider = opts.imagery && PROVIDERS[opts.imagery] ? opts.imagery : 'esri';
       this.segments = opts.lowQuality ? 20 : 32;
       this.lodFactor = opts.lowQuality ? 1.6 : 2.2;
+      if (this.provider === 'none') this.lodFactor = opts.lowQuality ? 1.4 : 1.8;
       this.maxTiles = opts.lowQuality ? 320 : 700;
       this.imgLoader = new Loader(opts.lowQuality ? 6 : 10);
       this.demLoader = new Loader(6);
@@ -111,6 +115,46 @@
       this.stats = { drawn: 0, loaded: 0 };
       this.drawList = []; this.dirty = true; this.lastSelect = 0; this.lastCam = null;
       this.listeners = [];
+      this.embedded = null;
+      this.lowQuality = !!opts.lowQuality;
+      this.buildQueue = new Set();
+      this.buildBudget = opts.lowQuality ? 5 : 8;     // ms of tile building per frame (offline)
+      if (this.offline) this.loadEmbedded();
+    }
+
+    /** Fully offline: built-in elevation and imagery, no tile requests. */
+    get offline() { return this.provider === 'none'; }
+
+    loadEmbedded() {
+      if (this.embeddedLoading || !window.EmbeddedWorld) return;
+      this.embeddedLoading = true;
+      EmbeddedWorld.load({ lowQuality: this.lowQuality }).then((w) => {
+        if (w) this.setEmbedded(w);
+        else this.status('Built-in scenery unavailable in this browser — flat terrain');
+      });
+    }
+    setEmbedded(w) {
+      this.embedded = w;
+      this.resetTiles();
+    }
+    /** Does the tile cover a fine airport elevation patch? (cached) */
+    isFine(t) {
+      if (t.fine === undefined) t.fine = !!this.embedded && this.embedded.overlapsPatch(t.lat0, t.lat1, t.lon0, t.lon1);
+      return t.fine;
+    }
+
+    /** Drop every tile so the world is rebuilt from the current data sources. */
+    resetTiles() {
+      for (const r of this.roots) this.disposeTile(r);
+      this.tiles.clear();
+      this.roots = [];
+      const n = 1 << ROOT_Z;
+      for (let x = 0; x < n; x++) for (let y = 0; y < n; y++) {
+        const t = new Tile(ROOT_Z, x, y, null);
+        this.tiles.set(t.key, t);
+        this.roots.push(t);
+      }
+      this.drawList = []; this.dirty = true;
     }
 
     get credit() { return PROVIDERS[this.provider].credit; }
@@ -162,9 +206,32 @@
         if (bestD < rw.w / 2 + 180) w = 1;
         else if (r < A.rIn) w = 1;
         else w = 1 - smooth((r - A.rIn) / (A.rOut - A.rIn));
-        return { w, h, onRunway, airport: A.ap };
+        return { w, h, onRunway, strip: bestD < rw.w / 2 + 150, airport: A.ap };
       }
       return null;
+    }
+
+    /** Allocation-free airport influence for texture painting: out.w (0..1), out.strip (runway strip). */
+    airportZone(lat, lon, out) {
+      out.w = 0; out.strip = false;
+      for (const A of this.airports) {
+        const dLat = (lat - A.lat0) * D2R * Geo.R;
+        if (Math.abs(dLat) > A.rOut) continue;
+        const dLon = Geo.wrap180(lon - A.lon0) * D2R * Geo.R * A.k;
+        const r = Math.sqrt(dLon * dLon + dLat * dLat);
+        if (r > A.rOut) continue;
+        let strip = false;
+        for (const rw of A.rws) {
+          const px = dLon - rw.pa[0], py = dLat - rw.pa[1];
+          const along = px * rw.ux + py * rw.uy, cross = -px * rw.uy + py * rw.ux;
+          const da = along < 0 ? -along : along > rw.L ? along - rw.L : 0;
+          if (da * da + cross * cross < (rw.w / 2 + 150) ** 2) { strip = true; break; }
+        }
+        out.strip = strip;
+        out.w = strip || r < A.rIn ? 1 : 1 - smooth((r - A.rIn) / (A.rOut - A.rIn));
+        return out;
+      }
+      return out;
     }
 
     /* ----------------------------------------------------------- elevation */
@@ -192,7 +259,10 @@
               for (let i = 0; i < out.length; i++) out[i] = px[i * 4] * 256 + px[i * 4 + 1] + px[i * 4 + 2] / 256 - 32768;
               d.data = out; d.state = 'ready'; this.demOk++; this.dirty = true;
             } catch (e) { d.state = 'failed'; this.demFail++; }
-          } else { d.state = 'failed'; this.demFail++; this.dirty = true; if (this.demFail === 12 && !this.demOk) this.status('Elevation data unavailable — flat terrain'); }
+          } else {
+            d.state = 'failed'; this.demFail++; this.dirty = true;
+            if (this.demFail === 12 && !this.demOk) { this.status('Elevation server unavailable — using the built-in terrain'); this.loadEmbedded(); }
+          }
           done();
         }),
       });
@@ -217,8 +287,11 @@
       return null;
     }
     rawElevation(lat, lon) {
-      const d = this.bestDem(lat, lon);
-      return d ? this.sampleDem(d, lat, lon) : null;
+      if (!this.offline) {
+        const d = this.bestDem(lat, lon);
+        if (d) return this.sampleDem(d, lat, lon);
+      }
+      return this.embedded ? this.embedded.elevation(lat, lon) : null;
     }
     /** Ground height (m MSL) and surface type for physics. */
     heightAt(lat, lon) {
@@ -236,6 +309,7 @@
     requestTile(t, camEcef) {
       if (t.state !== 'new') return;
       t.state = 'loading';
+      if (this.offline) { t.dem = OFFLINE_DEM; t.imgState = 'procedural'; return; }
       const pr = () => dist3(t.center, camEcef) - t.angRadius * Geo.R;
       const dk = this.demKeyFor(t.z, t.x, t.y);
       t.dem = this.requestDem(dk.dz, dk.dx, dk.dy, pr() - 1);
@@ -269,7 +343,8 @@
       if (this.failCount[provider] >= 10 && (this.okCount[provider] || 0) < 2) {
         const next = provider === 'esri' ? 'eox' : 'none';
         this.provider = next;
-        this.status(next === 'none' ? 'Satellite imagery unavailable — procedural scenery' : `Esri imagery unavailable — using ${PROVIDERS[next].name}`);
+        this.status(next === 'none' ? 'Satellite imagery unavailable — using the built-in scenery' : `Esri imagery unavailable — using ${PROVIDERS[next].name}`);
+        if (next === 'none') this.loadEmbedded();
         for (const t of this.tiles.values()) if (t.state !== 'ready') { t.state = 'new'; t.imgState = 'new'; }
         this.dirty = true;
       }
@@ -278,6 +353,10 @@
     /** Build the mesh once imagery (or fallback) and elevation are available. */
     tryBuild(t) {
       if (t.state !== 'loading') return;
+      if (this.offline) {                               // built-in world: build within the frame budget
+        if (this.embedded) this.buildQueue.add(t);
+        return;
+      }
       const demState = t.dem ? t.dem.state : 'failed';
       if (demState === 'loading') return;
       if (t.imgState === 'new') return;
@@ -290,7 +369,8 @@
 
     buildMesh(t) {
       const N = this.segments;
-      const dem = t.dem && t.dem.state === 'ready' ? t.dem : null;
+      const dem = !this.offline && t.dem && t.dem.state === 'ready' ? t.dem : null;
+      const emb = dem ? null : this.embedded;
       const n1 = N + 1;
       const vcount = n1 * n1 + 4 * n1;
       const pos = new Float32Array(vcount * 3), uv = new Float32Array(vcount * 2);
@@ -307,7 +387,7 @@
         const lat = Geo.tileYToLat(tileY0 + j / N, z);
         for (let i = 0; i <= N; i++) {
           const lon = t.lon0 + (t.lon1 - t.lon0) * (i / N);
-          let h = dem ? Math.max(0, this.sampleDem(dem, lat, lon)) : 0;
+          let h = dem ? Math.max(0, this.sampleDem(dem, lat, lon)) : emb ? Math.max(0, emb.elevation(lat, lon)) : 0;
           if (nearAp.length) { const ap = this.airportAt(lat, lon); if (ap) h = h + (ap.h - h) * ap.w; }
           const k = j * n1 + i;
           heights[k] = h;
@@ -368,6 +448,10 @@
         tex.repeat.set(0.5, 0.5); tex.offset.set(qx * 0.5, (1 - qy) * 0.5);
         tex.needsUpdate = true;
         t.sharedTex = true;
+      } else if (this.embedded) {
+        this.airports = nearAp;
+        tex = this.embeddedTexture(t);
+        this.airports = saveAp;
       } else {
         tex = proceduralTexture(t, heights, N);
       }
@@ -381,6 +465,115 @@
       t.state = 'ready';
       this.group.add(mesh);
       this.stats.loaded++;
+    }
+
+    /**
+     * Texture for the built-in world: Blue Marble colour, sharpened coasts and
+     * water from the elevation data, hill shading, snow on high ground, airfield
+     * grass and multi-scale detail noise (continuous across tiles and levels).
+     */
+    embeddedTexture(t) {
+      const E = this.embedded, S = t.z <= 3 ? 256 : t.z <= 7 ? 64 : 128;
+      // Elevation is sampled on a node grid about as fine as the data.
+      const dataSp = E.spacing(t.cLat, this.isFine(t));
+      let M = 16;
+      while (M < Math.min(S, 64) && t.size / M > dataSp) M *= 2;
+      const M1 = M + 1, nn = M1 * M1;
+      const H = new Float32Array(nn), LF = new Float32Array(nn), GX = new Float32Array(nn), GY = new Float32Array(nn), WP = new Float32Array(nn);
+      const o = { h: 0, land: 0, w: 0, gx: 0, gy: 0 };
+      for (let j = 0; j <= M; j++) {
+        const lat = Geo.tileYToLat(t.y + j / M, t.z);
+        for (let i = 0; i <= M; i++) {
+          E.sampleGrad(lat, t.lon0 + (t.lon1 - t.lon0) * (i / M), o);
+          const k = j * M1 + i;
+          H[k] = o.h; LF[k] = o.land; GX[k] = o.gx; GY[k] = o.gy; WP[k] = o.w;
+        }
+      }
+      const D = new Uint8Array(S * S * 4);
+      const col = { r: 0, g: 0, b: 0 }, az = { w: 0, strip: false };
+      const nearAp = this.airports.length > 0;
+      const exag = 1 + Math.max(0, 9 - t.z) * 0.45;          // relief stays visible from far away
+      const LX = -0.5, LY = 0.5, LZ = Math.SQRT1_2;            // light from the north-west, 45° up
+      const tpx = (256 * Math.pow(2, 16 - t.z)) / S;          // texel size in zoom-16 pixels
+      const wField = clamp((110 / tpx - 1.5) / 3, 0, 1), wMid = clamp((1400 / tpx - 1.5) / 3, 0, 1), wBig = clamp((14000 / tpx - 1.5) / 3, 0, 1);
+      for (let py = 0; py < S; py++) {
+        const v = ((py + 0.5) / S) * M, j0 = Math.min(M - 1, Math.floor(v)), fv = v - j0;
+        const lat = Geo.tileYToLat(t.y + (py + 0.5) / S, t.z), alat = Math.abs(lat);
+        const Y16 = (t.y * S + py + 0.5) * tpx;
+        const snowLine = 5200 - 3300 * smooth((alat - 20) / 45);
+        for (let px = 0; px < S; px++) {
+          const u = ((px + 0.5) / S) * M, i0 = Math.min(M - 1, Math.floor(u)), fu = u - i0;
+          const k = j0 * M1 + i0;
+          const b00 = (1 - fu) * (1 - fv), b10 = fu * (1 - fv), b01 = (1 - fu) * fv, b11 = fu * fv;
+          const h = lerp4(H, k, M1, b00, b10, b01, b11), wp = lerp4(WP, k, M1, b00, b10, b01, b11);
+          let land = lerp4(LF, k, M1, b00, b10, b01, b11), gx = lerp4(GX, k, M1, b00, b10, b01, b11), gy = lerp4(GY, k, M1, b00, b10, b01, b11);
+          const lon = t.lon0 + (t.lon1 - t.lon0) * ((px + 0.5) / S);
+          const X16 = (t.x * S + px + 0.5) * tpx;
+          E.color(lat, lon, col);
+          const watery = col.b > col.r + 18 && col.b >= col.g;
+          // ---- land
+          let lr, lg, lb;
+          if (!watery) { lr = col.r * 1.22 + 6; lg = col.g * 1.22 + 6; lb = col.b * 1.15 + 4; }
+          else if (alat > 62) { lr = 196; lg = 200; lb = 204; }
+          else if (alat > 48) { lr = 64; lg = 80; lb = 52; }
+          else if (alat > 24 && alat < 36) { lr = 150; lg = 136; lb = 102; }
+          else { lr = 76; lg = 100; lb = 54; }
+          // detail noise: regional, kilometre scale and field patchwork
+          let detail = 1;
+          if (wBig > 0) detail += (vnoise(X16 / 14000 + 17.3, Y16 / 14000 + 5.1) - 0.5) * 0.26 * wBig;
+          if (wMid > 0) detail += (vnoise(X16 / 1400, Y16 / 1400) - 0.5) * 0.22 * wMid;
+          const slope = Math.sqrt(gx * gx + gy * gy);
+          if (wField > 0 && h < 1800 && slope < 0.12) {
+            const fx = Math.floor(X16 / 150 + vnoise(X16 / 900, Y16 / 900) * 0.6), fy = Math.floor(Y16 / 105);
+            const f = hash2(fx, fy, 7), f2 = hash2(fx, fy, 11);
+            const farm = wField * (1 - slope / 0.12) * (lg >= lr * 0.85 ? 1 : 0.45);
+            detail += (f - 0.5) * 0.26 * farm;
+            if (f2 < 0.3) { lr += 14 * farm; lg += 10 * farm; lb -= 6 * farm; }        // ripening crops
+            else if (f2 > 0.8) { lr -= 8 * farm; lg += 6 * farm; lb -= 4 * farm; }     // pasture
+          }
+          lr *= detail; lg *= detail; lb *= detail;
+          // snow on high ground
+          if (h > snowLine - 500) {
+            const sn = smooth((h - snowLine + (vnoise(X16 / 2200, Y16 / 2200) - 0.5) * 700) / 500) * 0.92;
+            lr += (240 - lr) * sn; lg += (243 - lg) * sn; lb += (247 - lb) * sn;
+          }
+          // airfields
+          if (nearAp) {
+            const ap = this.airportZone(lat, lon, az);
+            if (ap.w > 0) {
+              const kk = ap.strip ? 0.85 : 0.35 * ap.w;
+              const n2 = 0.92 + 0.16 * vnoise(X16 / 60, Y16 / 60);
+              lr += (92 * n2 - lr) * kk; lg += (114 * n2 - lg) * kk; lb += (66 * n2 - lb) * kk;
+              land = Math.max(land, ap.w);
+              gx *= 1 - ap.w; gy *= 1 - ap.w;
+            }
+          }
+          // hill shading (flat ground = 1)
+          const nx = -gx * exag, ny = -gy * exag;
+          const shade = clamp((nx * LX + ny * LY + LZ) / Math.sqrt(nx * nx + ny * ny + 1) / LZ, 0.42, 1.4);
+          lr *= shade; lg *= shade; lb *= shade;
+          // ---- water
+          let wr, wg, wb;
+          if (watery) { wr = col.r * 1.1 + 3; wg = col.g * 1.1 + 6; wb = col.b * 1.1 + 8; }
+          else { wr = 16; wg = 48; wb = 86; }
+          const rim = smooth((land - 0.08) / 0.4) * wp * 0.75;      // shallows along fine coasts
+          wr += (48 - wr) * rim; wg += (120 - wg) * rim; wb += (138 - wb) * rim;
+          const lf = smooth((land - 0.42) / 0.16);
+          const q = ((S - 1 - py) * S + px) * 4;           // data textures start at the bottom row
+          D[q] = clamp(wr + (lr - wr) * lf, 0, 255);
+          D[q + 1] = clamp(wg + (lg - wg) * lf, 0, 255);
+          D[q + 2] = clamp(wb + (lb - wb) * lf, 0, 255);
+          D[q + 3] = 255;
+        }
+      }
+      const tex = new THREE.DataTexture(D, S, S, THREE.RGBAFormat, THREE.UnsignedByteType);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
+      tex.anisotropy = this.maxAniso;
+      tex.needsUpdate = true;
+      return tex;
     }
 
     /* ----------------------------------------------------------- selection */
@@ -423,7 +616,8 @@
         if (t.state === 'loading') this.tryBuild(t);
         const depth = t.ready ? 0 : below + 1;
         const dist = Math.max(0, dist3(t.center, camEcef) - t.angRadius * Geo.R * 0.9);
-        const want = t.z < maxZ && depth <= 3 && (t.z < ROOT_Z + 1 || dist < t.size * this.lodFactor);
+        const zCap = this.offline && t.z >= 11 && !this.isFine(t) ? 12 : maxZ;   // coarse data: no need to go deeper
+        const want = t.z < zCap && depth <= 3 && (t.z < ROOT_Z + 1 || dist < t.size * this.lodFactor);
         if (want) {
           if (!t.children) t.children = [0, 1, 2, 3].map((i) => {
             const c = new Tile(t.z + 1, t.x * 2 + (i & 1), t.y * 2 + (i >> 1), t);
@@ -446,11 +640,28 @@
         if (t.ready) drawList.push(t);
       };
       for (const r of this.roots) visit(r, 0);
+      if (this.buildQueue.size) this.flushBuilds(camEcef);
       const now = new Set(drawList);
       for (const t of this.drawList) if (!now.has(t) && t.mesh) t.mesh.visible = false;
       for (const t of drawList) t.mesh.visible = true;
       this.drawList = drawList;
       this.stats.drawn = drawList.length;
+    }
+
+    /** Build queued tiles, coarse and near first, until the frame budget is spent. */
+    flushBuilds(camEcef) {
+      const list = [...this.buildQueue].filter((t) => t.state === 'loading');
+      this.buildQueue.clear();
+      const d = new Map(list.map((t) => [t, dist3(t.center, camEcef) / t.size]));
+      list.sort((a, b) => (a.z <= 4 || b.z <= 4 ? a.z - b.z : 0) || d.get(a) - d.get(b));
+      const t0 = performance.now();
+      let built = 0;
+      for (const t of list) {
+        if (built && performance.now() - t0 > this.buildBudget) break;
+        this.buildMesh(t);
+        built++;
+      }
+      if (built) this.dirty = true;
     }
 
     evict() {
@@ -495,6 +706,22 @@
     pendingCount() { return this.imgLoader.queue.length + this.imgLoader.active + this.demLoader.queue.length + this.demLoader.active; }
   }
 
+  const OFFLINE_DEM = { state: 'failed' };
+  function hash2(x, y, s) {
+    let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+  }
+  const lerp4 = (A, k, M1, b00, b10, b01, b11) => A[k] * b00 + A[k + 1] * b10 + A[k + M1] * b01 + A[k + M1 + 1] * b11;
+  // Smooth value noise on a 256x256 lattice (wraps every 256 units).
+  const NOISE = new Float32Array(256 * 256).map((_, i) => hash2(i & 255, i >> 8, 3));
+  function vnoise(x, y) {
+    const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi;
+    const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const x0 = xi & 255, y0 = yi & 255, x1 = (x0 + 1) & 255, y1 = (y0 + 1) & 255;
+    const a = NOISE[y0 * 256 + x0], b = NOISE[y0 * 256 + x1], c = NOISE[y1 * 256 + x0], d = NOISE[y1 * 256 + x1];
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+  }
   function dist3(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
   function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
 
