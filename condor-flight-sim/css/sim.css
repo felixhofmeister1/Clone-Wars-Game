@@ -135,20 +135,55 @@ details.adv summary { cursor: pointer; font: 700 13px 'Barlow Condensed', sans-s
 .close { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; border-radius: 50%; border: 0; background: rgba(255,255,255,0.12); color: #fff; font-size: 22px; }
 
 /* ------------------------------------------------------------------ touch */
-#touch { position: fixed; inset: 0; pointer-events: none; z-index: 12; }
+#hud, #touch, canvas#view { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#touch { position: fixed; inset: 0; pointer-events: none; z-index: 12; --stick: 150px; --thr-h: 190px; --btn-w: 62px; --btn-h: 40px; }
 #touch > * { pointer-events: auto; }
-#t-stick { position: absolute; left: calc(18px + var(--safe-l)); bottom: calc(18px + var(--safe-b)); width: 150px; height: 150px; border-radius: 50%; background: rgba(10,14,20,0.45); border: 2px solid rgba(255,255,255,0.25); touch-action: none; }
-#t-stick span, #t-thrust > span { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); font: 700 10px 'Barlow Condensed', sans-serif; letter-spacing: 1.5px; color: rgba(255,255,255,0.7); }
+#touch button { touch-action: none; }
+#t-stick { position: absolute; left: calc(18px + var(--safe-l)); bottom: calc(22px + var(--safe-b)); width: var(--stick); height: var(--stick); border-radius: 50%; background: radial-gradient(circle, rgba(10,14,20,0.25), rgba(10,14,20,0.55)); border: 2px solid rgba(255,255,255,0.28); touch-action: none; }
+#t-stick::before, #t-stick::after { content: ''; position: absolute; background: rgba(255,255,255,0.18); }
+#t-stick::before { left: 50%; top: 10%; bottom: 10%; width: 1px; }
+#t-stick::after { top: 50%; left: 10%; right: 10%; height: 1px; }
+#t-stick span, #t-thrust > span { position: absolute; left: 50%; bottom: -17px; transform: translateX(-50%); font: 700 10px 'Barlow Condensed', sans-serif; letter-spacing: 1.5px; color: rgba(255,255,255,0.75); white-space: nowrap; }
 #t-thrust > span { bottom: auto; top: -30px; }
 body.overlay-open #touch { visibility: hidden; }
-#t-stick-knob { position: absolute; left: 50%; top: 50%; width: 56px; height: 56px; margin: -28px 0 0 -28px; border-radius: 50%; background: rgba(255,255,255,0.85); box-shadow: 0 2px 8px rgba(0,0,0,0.5); }
-#t-thrust { position: absolute; right: calc(20px + var(--safe-r)); bottom: calc(24px + var(--safe-b)); width: 70px; height: 190px; touch-action: none; }
-#t-thrust-track { position: absolute; inset: 0 20px; background: rgba(10,14,20,0.5); border: 2px solid rgba(255,255,255,0.25); border-radius: 12px; }
-#t-thrust .det { position: absolute; right: 36px; transform: translateY(50%); font: 700 10px 'B612 Mono', monospace; color: rgba(255,255,255,0.8); }
-#t-thrust-knob { position: absolute; left: -10px; right: -10px; height: 22px; bottom: 0; transform: translateY(50%); background: #e9e9e9; border-radius: 6px; box-shadow: 0 2px 6px rgba(0,0,0,0.5); }
-#t-buttons { position: absolute; right: calc(106px + var(--safe-r)); bottom: calc(18px + var(--safe-b)); display: grid; grid-template-columns: repeat(4, 58px); gap: 6px; }
-#t-buttons button { height: 38px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10,14,20,0.6); color: #fff; font: 700 11px 'Barlow Condensed', sans-serif; letter-spacing: 0.5px; touch-action: none; }
-#t-buttons button.on { background: rgba(31,227,90,0.35); }
+#t-stick-knob { position: absolute; left: 50%; top: 50%; width: calc(var(--stick) * 0.37); height: calc(var(--stick) * 0.37); transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff, #cfd3d8); box-shadow: 0 2px 10px rgba(0,0,0,0.5); z-index: 1; }
+#t-thrust { position: absolute; right: calc(20px + var(--safe-r)); bottom: calc(26px + var(--safe-b)); width: 74px; height: var(--thr-h); touch-action: none; }
+#t-thrust-track { position: absolute; inset: 0 22px; background: rgba(10,14,20,0.55); border: 2px solid rgba(255,255,255,0.25); border-radius: 12px; }
+#t-thrust .det { position: absolute; right: 38px; transform: translateY(50%); font: 700 10px 'B612 Mono', monospace; color: rgba(255,255,255,0.6); }
+#t-thrust .det.on { color: var(--green); }
+#t-thrust-knob { position: absolute; left: -12px; right: -12px; height: 24px; bottom: 0; transform: translateY(50%); background: linear-gradient(#f4f4f4, #c9ccd0); border-radius: 6px; box-shadow: 0 2px 6px rgba(0,0,0,0.5); }
+#t-buttons { position: absolute; right: calc(110px + var(--safe-r)); bottom: calc(18px + var(--safe-b)); display: grid; grid-template-columns: repeat(4, var(--btn-w)); grid-auto-rows: var(--btn-h); gap: 6px; }
+#t-buttons button, .t-flaps { border-radius: 9px; border: 1px solid rgba(255,255,255,0.25); background: rgba(10,14,20,0.78); color: #fff; font: 700 10px 'Barlow Condensed', sans-serif; letter-spacing: 0.5px; padding: 0 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+#t-buttons b { font: 700 12px 'B612 Mono', monospace; color: rgba(255,255,255,0.9); }
+#t-buttons button.on { background: rgba(8,52,26,0.9); border-color: rgba(31,227,90,0.8); }
+#t-buttons button.on b { color: var(--green); }
+#t-buttons button.warn { background: rgba(66,42,6,0.9); border-color: rgba(255,171,31,0.8); }
+#t-buttons button.warn b { color: var(--amber); }
+#t-buttons button:active, #t-buttons button.held { background: rgba(70,78,90,0.95); border-color: #fff; }
+.t-flaps { flex-direction: row; padding: 0; overflow: hidden; }
+.t-flaps span { flex: 1; display: flex; flex-direction: column; align-items: center; }
+.t-flaps button { width: 30%; height: 100%; border: 0 !important; border-radius: 0 !important; background: rgba(255,255,255,0.08) !important; font-size: 18px !important; }
+.t-flaps b { color: var(--cyan) !important; }
+body.touch-ui #minidata { top: calc(62px + env(safe-area-inset-top, 0px)); bottom: auto; }
+body.touch-ui #credits { display: none; }
+
+/* Tablets (iPad and similar): bigger controls in a two-column strip beside the thrust lever */
+@media (min-width: 900px) and (min-height: 640px) {
+  #touch { --stick: 200px; --thr-h: 290px; --btn-w: 96px; --btn-h: 50px; }
+  #t-buttons { grid-template-columns: repeat(2, var(--btn-w)); gap: 8px; right: calc(118px + var(--safe-r)); }
+  #t-buttons button, .t-flaps { font-size: 12px; }
+  #t-buttons b { font-size: 15px; }
+  #t-thrust { width: 84px; }
+  #t-thrust .det { font-size: 11px; }
+  #t-stick span, #t-thrust > span { font-size: 11px; }
+}
+/* Tablet portrait: keep the strip but let it sit higher above the bottom edge */
+@media (min-width: 700px) and (max-width: 899px) and (min-height: 900px) {
+  #touch { --stick: 190px; --thr-h: 270px; --btn-w: 92px; --btn-h: 50px; }
+  #t-buttons { grid-template-columns: repeat(2, var(--btn-w)); gap: 8px; right: calc(116px + var(--safe-r)); }
+  #t-buttons b { font-size: 14px; }
+}
+@media (max-width: 880px) { .tb-opt { display: none !important; } }
 
 /* ------------------------------------------------------------------ responsive */
 @media (max-width: 900px) {

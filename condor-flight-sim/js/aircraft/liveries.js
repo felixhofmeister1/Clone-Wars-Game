@@ -95,35 +95,58 @@
     g.fillRect(0, 0, X(25.7), H);
     // Belly between the wings (wing-to-body fairing is grey in model.js) keeps stripes.
 
-    // ---- cockpit windows: front windscreen, sliding window, aft side window (both sides)
-    // Angles are degrees from the top of the fuselage; left side v = 1 - phi/360, right v = phi/360.
+    // ---- cockpit windows (both sides): windshield panel, sliding window, aft side window.
+    // Corners are given as in a side-view drawing — distance aft of the radome tip and
+    // height above the fuselage axis — or as an angle from the top (the windshield's
+    // centre post), then mapped onto the fuselage through its real cross-sections.
+    const sec = geo.section;
+    const phiOf = (d, y) => {
+      const [r, yc] = sec(geo.noseX - d);
+      return (Math.acos(Math.max(-1, Math.min(1, (y - yc) / r))) * 180) / Math.PI;
+    };
     const cockpit = [
-      [[25.55, 22], [24.75, 16], [24.75, 60], [25.55, 57]],
-      [[24.62, 61], [23.78, 60], [23.78, 77], [24.62, 76]],
-      [[23.66, 62], [23.02, 63], [23.02, 74], [23.66, 75]],
+      [{ d: 1.92, phi: 2.4 }, { d: 3.3, phi: 2.4 }, { d: 3.5, y: 1.7 }, { d: 2.45, y: 0.9 }],        // windshield
+      [{ d: 2.64, y: 0.89 }, { d: 3.64, y: 1.7 }, { d: 4.3, y: 1.7 }, { d: 4.3, y: 0.87 }],          // sliding window
+      [{ d: 4.42, y: 0.87 }, { d: 4.42, y: 1.68 }, { d: 4.84, y: 1.58 }, { d: 5.1, y: 0.89 }],       // aft side window
     ];
+    const toPhi = (p) => (p.phi !== undefined ? p.phi : phiOf(p.d, p.y));
     for (const side of ['L', 'R']) {
       const vOf = (phi) => (side === 'L' ? 1 - phi / 360 : phi / 360);
       for (const poly of cockpit) {
-        const grad = g.createLinearGradient(X(poly[0][0]), 0, X(poly[1][0]), 0);
-        grad.addColorStop(0, '#0b1016'); grad.addColorStop(1, '#1d2733');
+        // Subdivide every edge so straight lines in the drawing follow the curved nose.
+        const pts = [];
+        poly.forEach((a, i) => {
+          const b = poly[(i + 1) % poly.length];
+          for (let k = 0; k < 10; k++) {
+            const t = k / 10, d = a.d + (b.d - a.d) * t;
+            const phi = a.y !== undefined && b.y !== undefined ? phiOf(d, a.y + (b.y - a.y) * t) : toPhi(a) + (toPhi(b) - toPhi(a)) * t;
+            pts.push([X(geo.noseX - d), Y(vOf(phi))]);
+          }
+        });
+        const ys = pts.map((p) => p[1]);
+        const grad = g.createLinearGradient(0, Math.min(...ys), 0, Math.max(...ys));
+        // Glass: sky reflection along the upper edge fading to dark
+        if (side === 'L') { grad.addColorStop(0, '#0a0f15'); grad.addColorStop(0.55, '#16202b'); grad.addColorStop(1, '#3a4b5e'); }
+        else { grad.addColorStop(0, '#3a4b5e'); grad.addColorStop(0.45, '#16202b'); grad.addColorStop(1, '#0a0f15'); }
         g.fillStyle = grad;
         g.beginPath();
-        poly.forEach(([xm, phi], i) => (i ? g.lineTo(X(xm), Y(vOf(phi))) : g.moveTo(X(xm), Y(vOf(phi)))));
+        pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
         g.closePath(); g.fill();
-        g.strokeStyle = 'rgba(60,60,60,0.8)'; g.lineWidth = 3; g.stroke();
+        g.lineJoin = 'round';
+        g.strokeStyle = 'rgba(70,74,80,0.95)'; g.lineWidth = Math.max(2, pxPerM * 0.05); g.stroke();
       }
     }
 
     // ---- passenger windows & doors
     const winH = 0.36 * (H / geo.circumference), winW = 0.25 * pxPerM;
-    const doors = [20.9, 12.7, -9.4, -24.6];
-    const nearDoor = (xm) => doors.some((d) => Math.abs(xm - d) < 1.4);
+    // A330-300/-900: three Type A doors (1, 2, 4) and a Type I exit (3) aft of the wing.
+    const doors = [{ x: 20.9, w: 1.07, h: 1.93 }, { x: 7.9, w: 1.07, h: 1.93 }, { x: -10.1, w: 0.66, h: 1.4 }, { x: -25.3, w: 1.07, h: 1.93 }];
+    const nearDoor = (xm) => doors.some((d) => Math.abs(xm - d.x) < d.w / 2 + 0.3);
     for (const side of ['L', 'R']) {
       const vc = geo.windowV[side === 'L' ? 0 : 1];
       const yc = Y(vc);
-      for (let xm = 19.3; xm > -25.8; xm -= 0.533) {
-        if (nearDoor(xm) || (xm < 2.2 && xm > 0.2)) continue;
+      for (let xm = 19.3; xm > -26.4; xm -= 0.533) {
+        if (nearDoor(xm)) continue;
         const x = X(xm);
         g.fillStyle = 'rgba(18,24,32,0.95)';
         roundRect(g, x - winW / 2, yc - winH / 2, winW, winH, winW * 0.45); g.fill();
@@ -132,11 +155,11 @@
       }
       // Door outlines
       g.strokeStyle = 'rgba(40,40,40,0.55)'; g.lineWidth = Math.max(1.5, pxPerM * 0.03);
-      const dh = 1.93 * (H / geo.circumference), dw = 1.07 * pxPerM;
       for (const d of doors) {
-        roundRect(g, X(d) - dw / 2, yc - dh * 0.62, dw, dh, dw * 0.18); g.stroke();
+        const dh = d.h * (H / geo.circumference), dw = d.w * pxPerM;
+        roundRect(g, X(d.x) - dw / 2, yc - dh * 0.62, dw, dh, dw * 0.18); g.stroke();
         g.fillStyle = 'rgba(18,24,32,0.9)';
-        roundRect(g, X(d) - winW / 2, yc - winH * 0.9, winW, winH * 0.8, winW * 0.4); g.fill();
+        roundRect(g, X(d.x) - winW / 2, yc - winH * 0.9, winW, winH * 0.8, winW * 0.4); g.fill();
       }
       // Wordmark: big black lowercase "condor" on the forward upper fuselage
       const vText = side === 'L' ? 0.75 + 0.088 : 0.25 - 0.088;

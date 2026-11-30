@@ -20,10 +20,16 @@
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
   /* ------------------------------------------------------------ fuselage */
+  // Nose profile of the A300/A330 family: distance aft of the radome tip, top and bottom of
+  // the section (m above the fuselage axis). The tip sits low; the upper nose rises gently
+  // through the windshield to full height near door 1.
+  const NOSE = [
+    [0, -0.73, -0.77], [0.15, -0.35, -1.1], [0.45, 0.0, -1.5], [0.9, 0.38, -1.86], [1.5, 0.78, -2.17],
+    [2.3, 1.2, -2.45], [3.2, 1.66, -2.63], [4.3, 2.12, -2.75], [5.6, 2.5, -2.8], [7.0, 2.72, -2.82], [8.6, 2.81, -2.82],
+  ];
   // Stations: x, radius, centre height
   const FUSE = [
-    [27.62, 0.02, -0.56], [27.45, 0.45, -0.52], [27.2, 0.8, -0.47], [26.8, 1.18, -0.39], [26.3, 1.56, -0.3],
-    [25.7, 1.92, -0.2], [25.0, 2.24, -0.11], [24.2, 2.5, -0.05], [23.2, 2.68, -0.01], [22.0, 2.78, 0], [20.5, 2.82, 0],
+    ...NOSE.map(([d, top, bot]) => [27.62 - d, Math.max(0.02, (top - bot) / 2), (top + bot) / 2]), [17.4, 2.82, 0],
     [-15.0, 2.82, 0], [-17.5, 2.77, 0.1], [-20.0, 2.63, 0.27], [-22.5, 2.4, 0.48], [-25.0, 2.1, 0.73],
     [-27.5, 1.76, 0.98], [-30.0, 1.38, 1.23], [-32.0, 1.02, 1.42], [-33.6, 0.64, 1.58], [-34.6, 0.3, 1.68], [-35.0, 0.08, 1.72],
   ];
@@ -51,8 +57,8 @@
 
   function fuselageGeometry(segs = 48) {
     const xs = [];
-    for (let x = NOSE_X; x > 20; x -= 0.12) xs.push(x);
-    for (let x = 20; x > -15; x -= 1.0) xs.push(x);
+    for (let x = NOSE_X; x > 18; x -= 0.12) xs.push(x);
+    for (let x = 18; x > -15; x -= 1.0) xs.push(x);
     for (let x = -15; x > TAIL_X; x -= 0.25) xs.push(x);
     xs.push(TAIL_X);
     const pos = [], uv = [], idx = [];
@@ -93,8 +99,21 @@
     return up.concat(lo);
   }
 
+  /**
+   * Ring indices of an airfoil(.., xa, xb, n) section that sit on a cut (hinge line), each
+   * paired with its neighbour on the skin: their normals are copied from the skin so a
+   * moving surface shades like the surface next to it instead of catching the light on
+   * the cut face. Symmetric, so it also holds for reversed rings.
+   */
+  function cutEdges(xa, xb, n) {
+    const m = xa === 0 ? 2 * n + 1 : 2 * n + 2, out = [];
+    if (xb < 1) out.push([0, 1], [m - 1, m - 2]);
+    if (xa > 0) out.push([n, n - 1], [n + 1, n + 2]);
+    return out;
+  }
+
   /** Loft through rings of equal length (arrays of Vector3). */
-  function loft(rings, { capStart = true, capEnd = true, uvFn = null } = {}) {
+  function loft(rings, { capStart = true, capEnd = true, uvFn = null, sharp = null } = {}) {
     const m = rings[0].length;
     const pos = [], uv = [], idx = [];
     rings.forEach((ring, i) => ring.forEach((p, j) => {
@@ -122,6 +141,10 @@
     g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     g.setIndex(idx);
     g.computeVertexNormals();
+    if (sharp) {
+      const N = g.attributes.normal;
+      for (let i = 0; i < rings.length; i++) for (const [j, k] of sharp) N.setXYZ(i * m + j, N.getX(i * m + k), N.getY(i * m + k), N.getZ(i * m + k));
+    }
     return g;
   }
 
@@ -193,6 +216,7 @@
         fuse: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0.06 }),
         fin: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0.06 }),
         nacelle: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.36, metalness: 0.08 }),
+        gearDoor: new THREE.MeshStandardMaterial({ color: 0xeef0f2, roughness: 0.4, metalness: 0.08 }),
       };
       this.build();
       this.setLivery(liveryId);
@@ -227,12 +251,12 @@
       const XA = 0.13, XB = 0.74;
       // Main box (between slats and trailing-edge devices)
       const main = zs.map((z) => wingRing(z, s, XA, XB, 10));
-      R.add(new THREE.Mesh(loft(s > 0 ? main : main.map((r) => r.slice().reverse())), M.wing));
+      R.add(new THREE.Mesh(loft(s > 0 ? main : main.map((r) => r.slice().reverse()), { sharp: cutEdges(XA, XB, 10) }), M.wing));
       // Fixed leading edge at root and tip, fixed trailing edge at root and tip
-      const fixedLE = (za, zb) => loft([za, zb].map((z) => wingRing(z, s, 0, XA + 0.005, 8)).map((r) => (s > 0 ? r : r.slice().reverse())));
+      const fixedLE = (za, zb) => loft([za, zb].map((z) => wingRing(z, s, 0, XA + 0.005, 8)).map((r) => (s > 0 ? r : r.slice().reverse())), { sharp: cutEdges(0, XA, 8) });
       R.add(new THREE.Mesh(fixedLE(2.4, 3.8), M.wing));
       R.add(new THREE.Mesh(fixedLE(30.0, 31.0), M.wing));
-      const fixedTE = (za, zb) => loft([za, zb].map((z) => wingRing(z, s, XB - 0.005, 1, 6)).map((r) => (s > 0 ? r : r.slice().reverse())));
+      const fixedTE = (za, zb) => loft([za, zb].map((z) => wingRing(z, s, XB - 0.005, 1, 6)).map((r) => (s > 0 ? r : r.slice().reverse())), { sharp: cutEdges(XB, 1, 6) });
       R.add(new THREE.Mesh(fixedTE(2.4, 3.2), M.wing));
       R.add(new THREE.Mesh(fixedTE(29.6, 31.0), M.wing));
 
@@ -249,7 +273,7 @@
       // Slats (7 per side, simplified to 3 moving panels)
       for (const [za, zb] of [[3.8, 9.4], [10.2, 19.5], [19.7, 30.0]]) {
         const rings = [za, (za + zb) / 2, zb].map((z) => wingRing(z, s, 0, XA, 8));
-        const geo = loft(s > 0 ? rings : rings.map((r) => r.slice().reverse()));
+        const geo = loft(s > 0 ? rings : rings.map((r) => r.slice().reverse()), { sharp: cutEdges(0, XA, 8) });
         const h = hinged(geo, M.device, wingPoint(za, s, 0.18, -0.55), wingPoint(zb, s, 0.18, -0.55));
         R.add(h.base);
         this.surfaces.push({ kind: 'slat', s, rot: h.rot });
@@ -258,7 +282,7 @@
       const te = [['flap', 3.2, 9.8], ['flap', 10.0, 21.6], ['aileronIn', 21.8, 25.6], ['aileronOut', 25.8, 29.6]];
       for (const [kind, za, zb] of te) {
         const rings = [za, (za + zb) / 2, zb].map((z) => wingRing(z, s, XB, 1, 6));
-        const geo = loft(s > 0 ? rings : rings.map((r) => r.slice().reverse()));
+        const geo = loft(s > 0 ? rings : rings.map((r) => r.slice().reverse()), { sharp: cutEdges(XB, 1, 6) });
         const drop = kind === 'flap' ? -0.75 : -0.02;
         const hf = kind === 'flap' ? 0.7 : 0.745;
         const h = hinged(geo, M.device, wingPoint(za, s, hf, drop), wingPoint(zb, s, hf, drop));
@@ -284,8 +308,8 @@
       // Flap track fairings
       for (const z of [6.5, 12.8, 16.8, 20.6]) {
         const f = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), M.fairing);
-        const p = wingPoint(z, s, 0.82, -0.35);
-        f.scale.set(2.6 + WING.chord(z) * 0.12, 0.34, 0.3);
+        const p = wingPoint(z, s, 0.98, -0.3);
+        f.scale.set(1.7 + WING.chord(z) * 0.1, 0.3, 0.26);
         f.position.copy(p);
         R.add(f);
       }
@@ -314,9 +338,9 @@
       for (const s of [1, -1]) {
         const zs = [1.2, 3, 5, 7.5, 9.7];
         const main = zs.map((z) => hsRing(z, s, 0, 0.7));
-        ths.add(new THREE.Mesh(loft(s > 0 ? main : main.map((r) => r.slice().reverse())), M.wing));
+        ths.add(new THREE.Mesh(loft(s > 0 ? main : main.map((r) => r.slice().reverse()), { sharp: cutEdges(0, 0.7, 8) }), M.wing));
         const el = [1.8, 5.5, 9.3].map((z) => hsRing(z, s, 0.7, 1));
-        const geo = loft(s > 0 ? el : el.map((r) => r.slice().reverse()));
+        const geo = loft(s > 0 ? el : el.map((r) => r.slice().reverse()), { sharp: cutEdges(0.7, 1, 8) });
         const hp = (z) => { const c = hs.chord(z); return V3(hs.leX(z) - 0.71 * c + 28.4, hs.leY(z) - 1.2, s * z); };
         const h = hinged(geo, M.device, hp(1.8), hp(9.3));
         ths.add(h.base);
@@ -338,13 +362,13 @@
       // so the condor signet faces forward on both sides, as on the real aircraft.
       const uvFn = (p) => [1 - (p.x - box.x0) / (box.x1 - box.x0), (p.y - box.y0) / (box.y1 - box.y0)];
       const ys = [1.0, 2.3, 4.5, 7.0, 9.5, 11.5];
-      const finMain = loft(ys.map((y) => finRing(y, 0, 0.68)), { uvFn });
+      const finMain = loft(ys.map((y) => finRing(y, 0, 0.68)), { uvFn, sharp: cutEdges(0, 0.68, 10) });
       const finMesh = new THREE.Mesh(finMain, M.fin);
       R.add(finMesh);
       this.parts.fin = finMesh;
-      const rud = loft([1.4, 6.5, 11.3].map((y) => finRing(y, 0.68, 1)), { uvFn });
+      const rud = loft([1.4, 6.5, 11.5].map((y) => finRing(y, 0.68, 1)), { uvFn, sharp: cutEdges(0.68, 1, 10) });
       const rp = (y) => V3(fin.leX(y) - 0.69 * fin.chord(y), y, 0);
-      const h = hinged(rud, M.fin, rp(1.4), rp(11.3), V3(-1, 0, 0));
+      const h = hinged(rud, M.fin, rp(1.4), rp(11.5), V3(-1, 0, 0));
       R.add(h.base);
       this.surfaces.push({ kind: 'rudder', s: 1, rot: h.rot });
       // Dorsal fin fillet and tail cone APU exhaust
@@ -356,7 +380,7 @@
     buildEngine(s) {
       const R = this.root, M = this.mats;
       const eng = new THREE.Group();
-      eng.position.set(8.3, -2.3, s * 9.4);
+      eng.position.set(6.6, -2.6, s * 9.4);
       R.add(eng);
       const lathe = (pts, mat, segs = 40) => {
         // Profile = [distance aft of the inlet, radius]; lathe axis Y is turned onto model -X.
@@ -399,8 +423,8 @@
       swirl.position.set(0.16, 0.3, 0); swirl.rotation.y = Math.PI / 2; fan.add(swirl);
       // Pylon (side profile extruded across), engine-local: x forward from the inlet, y up
       const shape = new THREE.Shape();
-      shape.moveTo(-1.2, 1.55); shape.lineTo(-4.5, 1.95); shape.lineTo(-7.2, 2.1); shape.lineTo(-10.2, 1.45);
-      shape.lineTo(-9.0, 0.85); shape.lineTo(-6.2, 0.75); shape.lineTo(-4.7, 1.3); shape.lineTo(-1.2, 1.5); shape.closePath();
+      shape.moveTo(-1.0, 1.6); shape.lineTo(-3.6, 1.95); shape.lineTo(-6.2, 2.25); shape.lineTo(-9.6, 1.75);
+      shape.lineTo(-8.4, 0.85); shape.lineTo(-5.8, 0.75); shape.lineTo(-4.5, 1.3); shape.lineTo(-1.0, 1.52); shape.closePath();
       const pg = new THREE.ExtrudeGeometry(shape, { depth: 0.5, bevelEnabled: true, bevelSize: 0.1, bevelThickness: 0.1, bevelSegments: 2 });
       pg.translate(0, 0, -0.25);
       eng.add(new THREE.Mesh(pg, M.fairing));
@@ -427,7 +451,7 @@
         upper.position.set(-0.35, -1.45, s * 0.35); upper.rotation.x = s * 0.12; pivot.add(upper);
         const brace = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.7, 8), M.strut);
         brace.position.set(-0.35, -1.2, -s * 0.95); brace.rotation.x = -s * 0.75; pivot.add(brace);
-        const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.6, 0.05), M.fuse);
+        const door = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.6, 0.05), M.gearDoor);
         door.position.set(-0.35, -1.35, s * 0.62); door.rotation.x = s * 0.12; pivot.add(door);
         const slide = new THREE.Group(); slide.position.set(-0.7, -3.0, s * 0.4); pivot.add(slide);
         const piston = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 1.0, 12), M.chrome);
@@ -510,7 +534,7 @@
       try { if (document.fonts && document.fonts.load) await document.fonts.load(`800 64px ${Liveries.WORDMARK_FONT}`); } catch (e) { /* fallback font */ }
       const circumference = 2 * Math.PI * 2.82;
       const phiWin = Math.acos(0.35 / 2.82) / (2 * Math.PI);
-      const fc = Liveries.fuselageCanvas(liv, { length: FUSE_LEN, noseX: NOSE_X, circumference, windowV: [1 - phiWin, phiWin] }, this.hi);
+      const fc = Liveries.fuselageCanvas(liv, { length: FUSE_LEN, noseX: NOSE_X, circumference, windowV: [1 - phiWin, phiWin], section: fuseAt }, this.hi);
       const setMap = (mat, canvas) => {
         if (mat.map) mat.map.dispose();
         const t = new THREE.CanvasTexture(canvas);

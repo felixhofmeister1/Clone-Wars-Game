@@ -49,6 +49,22 @@
       this.runway = chain(noise(), 'lowpass', 160);
       this.motor = chain(noise(), 'bandpass', 380, 8);
     }
+    /**
+     * Called from inside a tap or click: iOS Safari only lets a page start sound (and speech)
+     * from a user gesture, so create/resume the context and play a silent buffer here.
+     */
+    unlock() {
+      this.init();
+      if (!this.ctx) return;
+      if (this.ctx.state !== 'running') this.ctx.resume?.();
+      if (this.unlocked) return;
+      this.unlocked = true;
+      try {
+        const b = this.ctx.createBuffer(1, 1, 22050), src = this.ctx.createBufferSource();
+        src.buffer = b; src.connect(this.ctx.destination); src.start(0);
+        if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); }
+      } catch (e) { /* best effort */ }
+    }
     setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; }
     pause(on) {
       if (!this.ctx) return;

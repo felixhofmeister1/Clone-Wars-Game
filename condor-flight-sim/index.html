@@ -23,8 +23,8 @@
       <div class="tb-route"><b id="tb-from">FRA</b><span class="tb-plane">✈</span><b id="tb-to">JNB</b></div>
       <div class="tb-cell"><span class="lbl">PHASE</span><span id="tb-phase">PREFLIGHT</span></div>
       <div class="tb-cell"><span class="lbl">TO GO</span><span id="tb-togo">—</span></div>
-      <div class="tb-cell"><span class="lbl">ETA</span><span id="tb-eta">—</span></div>
-      <div class="tb-cell"><span class="lbl">UTC</span><span id="tb-utc">—</span></div>
+      <div class="tb-cell tb-opt"><span class="lbl">ETA</span><span id="tb-eta">—</span></div>
+      <div class="tb-cell tb-opt"><span class="lbl">UTC</span><span id="tb-utc">—</span></div>
       <div class="tb-time">
         <button id="tb-slower" title="Slower (Shift+T)">−</button>
         <span id="tb-rate">1×</span>
@@ -36,6 +36,7 @@
         <button id="tb-panel" title="Instruments (I)">▦</button>
         <button id="tb-map" title="Route map (M)">🗺</button>
         <button id="tb-help" title="Controls (F1)">?</button>
+        <button id="tb-fs" class="hidden" title="Full screen">⛶</button>
         <button id="tb-pause" title="Pause (Esc)">❚❚</button>
       </div>
     </div>
@@ -72,26 +73,27 @@
   <!-- ============================================================ Touch controls -->
   <div id="touch" class="hidden">
     <div id="t-stick"><div id="t-stick-knob"></div><span>SIDESTICK</span></div>
+    <div id="t-buttons">
+      <button data-cmd="gear" id="tc-gear">GEAR<b id="tv-gear">DN</b></button>
+      <div class="t-flaps"><button data-cmd="flaps" data-val="-1" aria-label="Flaps up">−</button><span>FLAPS<b id="tv-flaps">0</b></span><button data-cmd="flaps" data-val="1" aria-label="Flaps down">+</button></div>
+      <button data-cmd="speedbrakeCycle" id="tc-sb">SPD BRK<b id="tv-sb">RET</b></button>
+      <button data-cmd="parkbrake" id="tc-pb">PARK BRK<b id="tv-pb">OFF</b></button>
+      <button data-cmd="ap1" id="tc-ap">AP1<b id="tv-ap">OFF</b></button>
+      <button data-cmd="athr" id="tc-athr">A/THR<b id="tv-athr">OFF</b></button>
+      <button data-cmd="appr" id="tc-appr">APPR<b id="tv-appr">OFF</b></button>
+      <button data-cmd="autobrakeCycle" id="tc-ab">AUTO BRK<b id="tv-ab">OFF</b></button>
+      <button data-hold="brake" id="t-brake">BRAKES<b>HOLD</b></button>
+      <button data-hold="reverse" id="t-rev">REVERSE<b>HOLD</b></button>
+      <button data-hold="rudderL" id="t-rudl">RUDDER<b>◀ L</b></button>
+      <button data-hold="rudderR" id="t-rudr">RUDDER<b>R ▶</b></button>
+    </div>
     <div id="t-thrust">
       <div id="t-thrust-track">
-        <span class="det" style="bottom:100%">TOGA</span><span class="det" style="bottom:80%">FLX</span>
-        <span class="det" style="bottom:60%">CL</span><span class="det" style="bottom:0%">IDLE</span>
+        <span class="det" data-v="1" style="bottom:100%">TOGA</span><span class="det" data-v="0.8" style="bottom:80%">FLX</span>
+        <span class="det" data-v="0.6" style="bottom:60%">CL</span><span class="det" data-v="0" style="bottom:0%">IDLE</span>
         <div id="t-thrust-knob"></div>
       </div>
       <span>THRUST</span>
-    </div>
-    <div id="t-buttons">
-      <button data-cmd="gear">GEAR</button>
-      <button data-cmd="flaps" data-val="-1">FLAP −</button>
-      <button data-cmd="flaps" data-val="1">FLAP +</button>
-      <button data-cmd="speedbrakeCycle">SPD BRK</button>
-      <button data-cmd="ap1">AP</button>
-      <button data-cmd="athr">A/THR</button>
-      <button data-cmd="appr">APPR</button>
-      <button id="t-brake" data-hold="brake">BRAKE</button>
-      <button id="t-rev" data-hold="reverse">REV</button>
-      <button id="t-left" data-hold="rudderL">◀</button>
-      <button id="t-right" data-hold="rudderR">▶</button>
     </div>
   </div>
 
@@ -213,7 +215,10 @@
           <li><b>Approach:</b> press <b>APPR</b> (<b>A</b>) when cleared; flaps 1–2–3 on schedule, gear down, flaps FULL, arm spoilers (<b>Shift+/</b>) and autobrake (<b>K</b>). Autoland, or disconnect the AP (<b>Z</b>) and hand-fly the ILS.</li>
           <li><b>Landing:</b> at “Fifty… thirty…” flare gently, at “RETARD” pull the thrust to idle (<b>1</b>). Reverse (<b>R</b>) and brake.</li>
         </ol>
-        <p><b>Phones &amp; tablets:</b> left pad = sidestick, right slider = thrust levers (snaps to IDLE, CL, FLX, TOGA), buttons for gear, flaps, speed brake, autopilot, reverse, brakes and steering. Drag the view to look around; ▦ shows the instruments. <b>Gamepads &amp; joysticks</b> work too — a joystick’s trigger is the sidestick takeover (AP disconnect) button.</p>
+        <h3>On iPad, tablets and phones</h3>
+        <p><b>Left pad</b> = sidestick: drag it, and let go to hold the attitude. <b>Right lever</b> = thrust: drag it, it snaps to IDLE, CL, FLX and TOGA. The buttons show their state: GEAR, FLAPS −/+, SPD BRK (retract, arm, extend), PARK BRK, AUTO BRK, AP1, A/THR, APPR, and BRAKES, REVERSE and RUDDER, which work while held. Auto-rudder keeps you on the centreline on the runway.</p>
+        <p><b>Take-off by touch:</b> PARK BRK off → thrust lever to FLX → at “Rotate” drag the stick down gently and hold about 12° nose up → GEAR up → AP1 on → thrust lever to CL at “LVR CLB”. <b>Landing:</b> APPR, FLAPS + on schedule, GEAR down, SPD BRK to ARM, AUTO BRK; at “RETARD” thrust to IDLE, then hold REVERSE.</p>
+        <p>Drag the view to look around, pinch to zoom. ▦ opens the instruments and the autopilot panel: tap the left or right side of a knob to turn it (hold to keep turning), the top to pull it, the bottom to push it. ⛶ goes full screen. A keyboard, gamepad or joystick works too; a joystick’s trigger is the sidestick takeover (AP disconnect) button.</p>
       </div>
       <button class="primary" data-close="help">Close</button>
     </div>

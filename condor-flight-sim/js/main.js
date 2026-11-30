@@ -19,11 +19,15 @@
   const IMAGERY = OFFLINE ? 'none' : params.get('imagery') || 'esri';
 
   /* ================================================================ renderer */
-  const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
-  let lowQ = isTouch || params.get('quality') === 'low';
+  const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window || navigator.maxTouchPoints > 1;
+  // iPads report a desktop user agent; a large touch screen is treated as a tablet.
+  const isTablet = isTouch && Math.min(screen.width, screen.height) >= 700;
+  const autoLow = isTouch && !isTablet;
+  const maxPixelRatio = (low) => (low ? 1.25 : isTablet ? 1.6 : 2);
+  let lowQ = autoLow || params.get('quality') === 'low';
   const canvas = $('view');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isTouch, logarithmicDepthBuffer: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shots') });
-  renderer.setPixelRatio(Math.min(devicePixelRatio, lowQ ? 1.25 : 2));
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !autoLow, logarithmicDepthBuffer: true, powerPreference: 'high-performance', preserveDrawingBuffer: params.has('shots') });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, maxPixelRatio(lowQ)));
   renderer.setSize(innerWidth, innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -156,8 +160,8 @@
     plan = FlightPlan.build({ dep, depRwy: cfg.depRwy, arr, arrRwy: cfg.arrRwy, cruiseFt: cfg.cruiseFt });
     weather = cfg.weather || makeWeather(cfg.wx, dep, arr);
     // Scenery provider & quality
-    lowQ = cfg.quality === 'low' || (cfg.quality === 'auto' && isTouch);
-    renderer.setPixelRatio(Math.min(devicePixelRatio, lowQ ? 1.25 : 2));
+    lowQ = cfg.quality === 'low' || (cfg.quality === 'auto' && autoLow);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, maxPixelRatio(lowQ)));
     if (cfg.imagery !== terrain.requested) {
       scene.remove(terrain.group);
       terrain = new Terrain(renderer, { imagery: cfg.imagery, lowQuality: lowQ });
@@ -249,6 +253,7 @@
     $('report').classList.add('hidden'); $('pauseMenu').classList.add('hidden');
     const touchUI = cfg.controls === 'touch' || (cfg.controls === 'auto' && isTouch);
     $('touch').classList.toggle('hidden', !touchUI);
+    document.body.classList.toggle('touch-ui', touchUI);
     $('tb-from').textContent = dep.iata; $('tb-to').textContent = arr.iata;
     $('credits').textContent = terrain.offline ? `${terrain.credit} · Airports: OurAirports` : `${terrain.credit} · Elevation: AWS Terrain Tiles · Airports: OurAirports`;
     setPanel(false);
@@ -524,9 +529,9 @@
     fcuRegion(panel, reg, button, wheel, null);
     return true;
   }
-  function fcuRegion(panel, reg, button, wheel, rel) {
+  function fcuRegion(panel, reg, button, wheel, rel, fast = false) {
     if (!fm) return;
-    const shift = input.keys.has('ShiftLeft') || input.keys.has('ShiftRight');
+    const shift = fast || input.keys.has('ShiftLeft') || input.keys.has('ShiftRight');
     // rel: position inside the region (2D panel taps): left third = turn -, right third = turn +, top = pull, bottom = push
     let act = wheel ? 'turn' : button === 2 ? 'pull' : 'push';
     let dir = wheel ? -Math.sign(wheel) : 0;
@@ -559,15 +564,39 @@
     fm.fcuAction(id);
   }
 
+  // Pointer capture keeps a drag on its control; some browsers throw for pointers they no longer track.
+  function capture(el, id) { try { el.setPointerCapture(id); } catch (e) { /* not capturable */ } }
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  const touches = new Map();   // active pointers, for pinch-zoom
+  let pinch = null;
   canvas.addEventListener('pointerdown', (e) => {
-    audio.init();
+    if (sim.mode === 'flight') audio.init();
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    capture(canvas, e.pointerId);
+    if (touches.size === 2) {
+      const [a, b] = [...touches.values()];
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, fov: view.fov, dist: view.dist };
+      ptr.moved = 1e9;           // a pinch is never a tap
+      return;
+    }
     ptr.down = true; ptr.button = e.button; ptr.x = e.clientX; ptr.y = e.clientY; ptr.moved = 0; ptr.id = e.pointerId;
-    canvas.setPointerCapture(e.pointerId);
   });
+  const endTouch = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+  };
+  canvas.addEventListener('pointercancel', (e) => { endTouch(e); ptr.down = false; });
   canvas.addEventListener('pointermove', (e) => {
-    if (view.mode === 'cockpit' && !ptr.down) { const h = pickCockpit(e); canvas.style.cursor = h ? 'pointer' : 'default'; }
-    if (!ptr.down) return;
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) {
+      const [a, b] = [...touches.values()];
+      const k = pinch.d / (Math.hypot(a.x - b.x, a.y - b.y) || 1);
+      if (view.mode === 'cockpit' || view.mode === 'cabin') view.fov = clamp(pinch.fov * k, 22, 85);
+      else view.dist = clamp(pinch.dist * k, 25, 600);
+      return;
+    }
+    if (view.mode === 'cockpit' && !ptr.down && e.pointerType === 'mouse') { const h = pickCockpit(e); canvas.style.cursor = h ? 'pointer' : 'default'; }
+    if (!ptr.down || e.pointerId !== ptr.id) return;
     const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
     ptr.x = e.clientX; ptr.y = e.clientY; ptr.moved += Math.abs(dx) + Math.abs(dy);
     const k = 0.0045 * (view.mode === 'cockpit' ? view.fov / 62 : 1);
@@ -580,7 +609,9 @@
     }
   });
   canvas.addEventListener('pointerup', (e) => {
-    if (ptr.down && ptr.moved < 6 && view.mode === 'cockpit' && sim.mode === 'flight') {
+    endTouch(e);
+    if (e.pointerId !== ptr.id) return;
+    if (ptr.down && ptr.moved < (e.pointerType === 'mouse' ? 6 : 14) && view.mode === 'cockpit' && sim.mode === 'flight') {
       const h = pickCockpit(e);
       if (h) {
         const o = h.object;
@@ -614,7 +645,24 @@
     const cv = avionics.canvases.fcu;
     const at = (e) => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) / r.width) * cv.width, ((e.clientY - r.top) / r.height) * cv.height]; };
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    // Touch: holding the left/right third of a knob keeps turning it, faster after a moment.
+    let rep = null;
+    const stopRep = () => { if (rep) { clearTimeout(rep.t); rep = null; } };
+    cv.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse') return;
+      const [x, y] = at(e); const reg = avionics.hit('fcu', x, y);
+      if (!reg || reg.kind !== 'knob') return;
+      const rel = { x: (x - reg.x) / reg.w, y: (y - reg.y) / reg.h };
+      if (rel.x >= 0.33 && rel.x <= 0.67) return;
+      stopRep();
+      capture(cv, e.pointerId);
+      rep = { n: 0, id: e.pointerId };
+      const tick = () => { if (!rep) return; fcuRegion('fcu', reg, 0, 0, rel, rep.n > 12); rep.n++; rep.t = setTimeout(tick, rep.n === 1 ? 420 : 90); };
+      tick();
+    });
+    cv.addEventListener('pointercancel', stopRep);
     cv.addEventListener('pointerup', (e) => {
+      if (rep && rep.id === e.pointerId) { stopRep(); return; }     // a held turn already acted
       const [x, y] = at(e); const reg = avionics.hit('fcu', x, y);
       if (reg) fcuRegion('fcu', reg, e.button, 0, e.pointerType === 'mouse' && reg.kind === 'knob' && e.button === 0 ? { x: (x - reg.x) / reg.w, y: 0.9 } : { x: (x - reg.x) / reg.w, y: (y - reg.y) / reg.h });
     });
@@ -634,9 +682,10 @@
       const r = stick.getBoundingClientRect();
       const x = clamp(((e.clientX - r.left) / r.width) * 2 - 1, -1, 1), y = clamp(((e.clientY - r.top) / r.height) * 2 - 1, -1, 1);
       input.touch.active = true; input.touch.roll = x; input.touch.pitch = y;
-      knob.style.transform = `translate(${x * 46}px, ${y * 46}px)`;
+      const travel = r.width * 0.31;
+      knob.style.transform = `translate(calc(-50% + ${x * travel}px), calc(-50% + ${y * travel}px))`;
     };
-    stick.addEventListener('pointerdown', (e) => { sid = e.pointerId; stick.setPointerCapture(sid); setStick(e); audio.init(); });
+    stick.addEventListener('pointerdown', (e) => { sid = e.pointerId; capture(stick, sid); setStick(e); audio.init(); });
     stick.addEventListener('pointermove', (e) => { if (e.pointerId === sid) setStick(e); });
     const rel = (e) => { if (e.pointerId !== sid) return; sid = null; input.touch.active = false; input.touch.pitch = input.touch.roll = 0; knob.style.transform = ''; };
     stick.addEventListener('pointerup', rel); stick.addEventListener('pointercancel', rel);
@@ -648,25 +697,48 @@
       for (const d of [0, 0.6, 0.8, 1]) if (Math.abs(v - d) < 0.04) v = d;
       input.touch.throttle = v;
     };
-    $('t-thrust').addEventListener('pointerdown', (e) => { tid = e.pointerId; $('t-thrust').setPointerCapture(tid); setThr(e); });
+    $('t-thrust').addEventListener('pointerdown', (e) => { tid = e.pointerId; capture($('t-thrust'), tid); setThr(e); });
     $('t-thrust').addEventListener('pointermove', (e) => { if (e.pointerId === tid) setThr(e); });
     $('t-thrust').addEventListener('pointerup', () => { tid = null; });
+    $('t-thrust').addEventListener('pointercancel', () => { tid = null; });
     sim.touchThrKnob = tk;
     document.querySelectorAll('#t-buttons button').forEach((b) => {
       if (b.dataset.cmd) b.addEventListener('pointerdown', (e) => { e.preventDefault(); audio.init(); command(b.dataset.cmd, b.dataset.val != null ? +b.dataset.val : undefined); });
       if (b.dataset.hold) {
         const set = (on) => {
-          b.classList.toggle('on', on);
+          b.classList.toggle('held', on);
           if (b.dataset.hold === 'brake') input.touch.brake = on;
           if (b.dataset.hold === 'reverse') input.touch.reverse = on;
           if (b.dataset.hold === 'rudderL') input.touch.rudder = on ? -1 : 0;
           if (b.dataset.hold === 'rudderR') input.touch.rudder = on ? 1 : 0;
         };
-        b.addEventListener('pointerdown', (e) => { e.preventDefault(); set(true); });
+        b.addEventListener('pointerdown', (e) => { e.preventDefault(); audio.init(); capture(b, e.pointerId); set(true); });
         b.addEventListener('pointerup', () => set(false)); b.addEventListener('pointerleave', () => set(false)); b.addEventListener('pointercancel', () => set(false));
       }
     });
   })();
+
+  /** Touch buttons show the state they control, like the real switches. */
+  function updateTouchButtons() {
+    const k = ac.controls, set = (id, text, cls) => {
+      const b = $(id); if (!b) return;
+      const v = b.querySelector('b'); if (v && v.textContent !== text) v.textContent = text;
+      b.classList.toggle('on', cls === 'on'); b.classList.toggle('warn', cls === 'warn');
+    };
+    set('tc-gear', ac.gearPos > 0.99 ? 'DN' : ac.gearPos < 0.01 ? 'UP' : '···', ac.gearPos > 0.99 ? 'on' : ac.gearPos < 0.01 ? '' : 'warn');
+    const conf = ac.P.confs[ac.conf] ? ac.P.confs[ac.conf].name : '0';
+    if ($('tv-flaps').textContent !== conf) $('tv-flaps').textContent = conf;
+    set('tc-sb', k.speedbrake > 0.01 ? `${Math.round(k.speedbrake * 100)}%` : k.spoilersArmed ? 'ARM' : 'RET', k.speedbrake > 0.01 ? 'warn' : k.spoilersArmed ? 'on' : '');
+    set('tc-pb', k.parkingBrake ? 'ON' : 'OFF', k.parkingBrake ? 'warn' : '');
+    set('tc-ab', ['OFF', 'LO', 'MED', 'MAX'][k.autobrake] || 'OFF', k.autobrake ? 'on' : '');
+    if (fm) {
+      set('tc-ap', ac.ap.engaged ? 'ON' : 'OFF', ac.ap.engaged ? 'on' : '');
+      set('tc-athr', fm.fcu.athr ? (ac.athr.active ? 'ACTIVE' : 'ARMED') : 'OFF', fm.fcu.athr ? 'on' : '');
+      set('tc-appr', fm.fcu.appr ? 'ARMED' : 'OFF', fm.fcu.appr ? 'on' : '');
+    }
+    const t = k.throttle;
+    document.querySelectorAll('#t-thrust .det').forEach((d) => d.classList.toggle('on', Math.abs(+d.dataset.v - t) < 0.02));
+  }
 
   /* ================================================================ HUD buttons & dialogs */
   $('tb-view').onclick = () => command('viewToggle');
@@ -674,6 +746,27 @@
   $('tb-map').onclick = () => command('map');
   $('tb-help').onclick = () => command('help');
   $('tb-pause').onclick = () => togglePause();
+  // Full screen (iPad Safari and desktop browsers; not available on iPhone)
+  (() => {
+    const de = document.documentElement;
+    const req = de.requestFullscreen || de.webkitRequestFullscreen;
+    const isFs = () => document.fullscreenElement || document.webkitFullscreenElement;
+    if (!req || !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) return;
+    $('tb-fs').classList.remove('hidden');
+    $('tb-fs').onclick = () => {
+      try {
+        if (isFs()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+        else { const p = req.call(de); if (p && p.catch) p.catch(() => toast('Full screen is not available here')); }
+      } catch (err) { toast('Full screen is not available here'); }
+    };
+  })();
+  // Sound may only start from a tap or click (iOS); keep it unlocked while flying.
+  const unlockAudio = () => { if (sim.mode === 'flight' && !sim.paused) audio.unlock(); };
+  document.addEventListener('touchend', unlockAudio, true);
+  document.addEventListener('click', unlockAudio, true);
+  // No page zoom from pinches or double taps while flying (iOS Safari)
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  document.addEventListener('dblclick', (e) => { if (sim.mode === 'flight') e.preventDefault(); }, { passive: false });
   $('tb-faster').onclick = () => changeRate(1);
   $('tb-slower').onclick = () => changeRate(-1);
   $('tb-skip').onclick = () => skipToTod();
@@ -708,6 +801,7 @@
     input.enabled = false;
     $('pauseMenu').classList.add('hidden'); $('report').classList.add('hidden'); $('help').classList.add('hidden');
     $('hud').classList.add('hidden'); $('touch').classList.add('hidden'); $('menu').classList.remove('hidden');
+    document.body.classList.remove('touch-ui');
     audio.pause(true);
     menuAircraft();
   }
@@ -734,7 +828,7 @@
     if (what === 'livery') model.setLivery(ui.livery);
     if (sim.mode === 'menu') menuAircraft();
   };
-  ui.onFly = (cfg) => startFlight(cfg);
+  ui.onFly = (cfg) => { audio.unlock(); startFlight(cfg); };
 
   /* ================================================================ camera */
   const tmpV = new THREE.Vector3();
@@ -912,6 +1006,7 @@
     $('loading').classList.toggle('hidden', pend < 12 || sim.flightTime > 120);
     $('loading-text').textContent = `Loading scenery (${pend})…`;
     if (sim.touchThrKnob) sim.touchThrKnob.style.bottom = `${clamp(ac.controls.throttle, 0, 1) * 100}%`;
+    if (!$('touch').classList.contains('hidden')) updateTouchButtons();
   }
 
   /* ================================================================ misc per-frame logic */
@@ -1063,6 +1158,7 @@
   try { saved = JSON.parse(localStorage.getItem('condor-sim-cfg') || 'null'); } catch (e) { saved = null; }
   if (params.get('dep')) saved = Object.assign(saved || {}, { dep: params.get('dep'), arr: params.get('arr') || 'FAOR' });
   ui.initPlanner(saved);
+  if (isTouch) $('chk-autocoord').checked = true;
   if (OFFLINE) {
     // Satellite imagery needs the tile servers, which a self-contained page cannot reach.
     const sel = $('sel-imagery');
